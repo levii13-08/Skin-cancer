@@ -4,6 +4,8 @@ from PIL import Image
 import io
 import cv2
 import base64
+from pathlib import Path
+from threading import Lock
 from config import CONFIG, IDX_TO_CLASS
 from model import SkinCancerHybrid_Pro
 from utils import get_inference_transforms, process_metadata
@@ -18,18 +20,20 @@ model = SkinCancerHybrid_Pro(
     num_meta_features=CONFIG['num_meta_features'],
 )
 
-# 1. CLOUD TWEAK: Use the live FUSE bucket path
-print("Attempting to load real weights from FUSE bucket...")
-print("Attempting to load stitched weights...")
-try:
-    # Changed path back to local!
-    model.load_state_dict(
-        torch.load("weights/best_model.pth", map_location=CONFIG['device'])
-    )
-    print("✅ SUCCESS: Stitched weights loaded perfectly!")
-except Exception as e:
-    print("❌ FATAL ERROR: Stitching failed! Crashing the app.")
-    raise e
+def load_weights():
+    path = Path(__file__).parent / "weights" / "best_model.pth"
+    if path.exists():
+        return torch.load(path, map_location="cpu", weights_only=True)
+    # Fresh clones contain only the split checkpoint. Support read-only hosts.
+    with io.BytesIO() as checkpoint:
+        for index in range(5):
+            checkpoint.write(Path(f"{path}.part{index}").read_bytes())
+        checkpoint.seek(0)
+        return torch.load(checkpoint, map_location="cpu", weights_only=True)
+
+
+model.load_state_dict(load_weights())
+print("Model weights loaded.")
 
 # 2. CLOUD TWEAK: Bulletproof evaluation mode (Must be outside the try block!)
 model.to(CONFIG['device'])
@@ -45,8 +49,16 @@ class CustomGradCAM:
         self.gradients = None
         self.activations = None
 
-        self.target_layer.register_forward_hook(self._save_activation)
-        self.target_layer.register_full_backward_hook(self._save_gradient)
+    def __enter__(self):
+        self.forward_hook = self.target_layer.register_forward_hook(self._save_activation)
+        self.backward_hook = self.target_layer.register_full_backward_hook(self._save_gradient)
+        return self
+
+    def __exit__(self, *args):
+        self.forward_hook.remove()
+        self.backward_hook.remove()
+        self.activations = self.gradients = None
+        self.model.zero_grad(set_to_none=True)
 
     def _save_activation(self, module, input, output):
         self.activations = output
@@ -71,9 +83,9 @@ class CustomGradCAM:
 
         cam = np.maximum(cam, 0)  # ReLU
 
-        if np.max(cam) != 0:
-            cam = cam - np.min(cam)
-            cam = cam / np.max(cam)
+        cam -= cam.min()
+        if cam.max() > 0:
+            cam /= cam.max()
 
         return cam
 
@@ -103,7 +115,16 @@ def predict_tta(model, image_tensor, meta_tensor):
     return probs_sum / len(views)
 
 
+_model_lock = Lock()
+
+
 def run_inference(image_bytes, age, sex, localization):
+    # Grad-CAM uses shared model hooks and gradients.
+    with _model_lock:
+        return _run_inference(image_bytes, age, sex, localization)
+
+
+def _run_inference(image_bytes, age, sex, localization):
     """
     Run full inference pipeline.
     """
@@ -119,13 +140,13 @@ def run_inference(image_bytes, age, sex, localization):
 
     # 2. Grad-CAM
     target_layer = model.stream_b.backbone[-1]
-    grad_cam     = CustomGradCAM(model, target_layer)
 
     img_batch  = image_tensor.unsqueeze(0).to(CONFIG['device'])
     img_batch.requires_grad_(True)
     meta_batch = meta_tensor.unsqueeze(0).to(CONFIG['device'])
 
-    cam_heatmap = grad_cam.generate(img_batch, meta_batch, top_1_idx)
+    with CustomGradCAM(model, target_layer) as grad_cam:
+        cam_heatmap = grad_cam.generate(img_batch, meta_batch, top_1_idx)
 
     # 3. Overlay heatmap
     img_arr     = np.array(image.resize((CONFIG['img_size'], CONFIG['img_size'])))
@@ -157,4 +178,5 @@ def run_inference(image_bytes, age, sex, localization):
         "classes":        list(IDX_TO_CLASS.values()),
         "probabilities":  [float(probs[i]) for i in range(len(IDX_TO_CLASS))],
         "gradcam_base64": cam_base64,
+        "has_activation": bool(cam_heatmap.max() > 0),
     }

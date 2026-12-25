@@ -5,7 +5,18 @@ Given a dermoscopic image, age, sex, and lesion location, `SkinCancerHybrid_Pro`
 > [!IMPORTANT]
 > This is a research and education prototype. Model scores and heatmaps cannot establish a diagnosis. Use de-identified images you have permission to process.
 
-## Quick start
+## Streamlit interface
+
+From the repository root, activate a Python 3.11 virtual environment and run:
+
+```sh
+python -m pip install -r streamlit_ui/requirements.txt
+python -m streamlit run streamlit_ui/streamlit_app.py
+```
+
+Open http://localhost:8501, upload a de-identified JPG or PNG, complete the patient details and select **Analyze lesion**. The first analysis loads the five checkpoint parts automatically. See the [Community Cloud deployment plan](STREAMLIT_DEPLOYMENT.md).
+
+## Python quick start
 
 Run the commands below from the repository root. The Python examples were tested with Python 3.10 on Windows. The model uses CUDA when available and otherwise runs on the CPU.
 
@@ -23,9 +34,9 @@ Activate the environment with `.\.venv\Scripts\Activate.ps1` in PowerShell or `s
 python -m pip install -r requirements.txt
 ```
 
-### 2. Assemble the checkpoint once
+### 2. Optional checkpoint assembly
 
-The checkpoint is split across five tracked files. Save the following as `assemble.py` and run `python assemble.py` before importing `inference`. The loader looks for `weights/best_model.pth` relative to the working directory.
+The loader reads the five tracked parts in memory when the combined checkpoint is absent. To keep a combined copy locally, save the following as `assemble.py` and run `python assemble.py` from the repository root.
 
 ```python
 from pathlib import Path
