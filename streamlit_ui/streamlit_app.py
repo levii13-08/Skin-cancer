@@ -22,7 +22,7 @@ def clear_result():
 def reset():
     clear_result()
     for key in ("age", "sex", "site"):
-        st.session_state.pop(key, None)
+        st.session_state[key] = None
     # A new uploader key also clears the browser's file selection.
     st.session_state.upload_id += 1
 
@@ -32,7 +32,8 @@ def prepare_image(upload):
         raise ValueError
     upload.seek(0)
     with Image.open(upload, formats=["JPEG", "PNG"]) as source:
-        if source.width * source.height > 16_000_000 or source.is_animated:
+        # Pillow exposes n_frames only for formats that support multiple frames.
+        if source.width * source.height > 16_000_000 or getattr(source, "n_frames", 1) != 1:
             raise ValueError
         image = ImageOps.exif_transpose(source).convert("RGB")
         image.thumbnail((1200, 1200))
