@@ -79,6 +79,7 @@ st.html("""
 .stMain [data-testid="stFileUploaderDropzone"] {border:1.5px dashed #b6a4ef; min-height:220px;
     background:light-dark(#faf9ff,#282437); flex-direction:column; justify-content:center;
     align-items:center; gap:16px}
+.stMain [data-testid="stFileUploaderDropzoneInstructions"] > div > span::before {content:"Up to "}
 .stMain [data-testid="stBaseButton-primary"] {min-height:46px; font-weight:600;
     background:linear-gradient(105deg,#7953e3,#6136c9); border:0}
 .stMain [data-testid="stBaseButton-primary"]:hover {filter:brightness(1.1)}
